@@ -193,6 +193,11 @@ button:focus-visible, select:focus-visible, summary:focus-visible, tr:focus-visi
 .ev-hl-dis { margin: 0; line-height: 1.8; }
 .ev-sortbar { display: flex; align-items: center; gap: 8px; font-size: var(--cds-font-size-caption); color: var(--cds-text-secondary); }
 .ev-no { display: inline-block; min-width: 2.8em; color: var(--color-fg-muted); font-variant-numeric: tabular-nums; }
+.ev-seatstrip { position: relative; display: flex; gap: 2px; height: 22px; border-radius: 5px; overflow: hidden; margin-top: 2px; }
+.ev-seatstrip i { display: block; min-width: 3px; }
+.ev-seatstrip-total { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); font-size: 11px; color: #fff; text-shadow: 0 0 3px rgba(0,0,0,.6); }
+.ev-seatinline { font-variant-numeric: tabular-nums; }
+.ev-seatinline .ev-dot { margin-right: 3px; vertical-align: -1px; }
 .ev-sex { font-size: 11px; color: var(--color-fg-muted); }
 .ev-badge { display: inline-block; font-size: 11px; line-height: 1; padding: 3px 6px; border-radius: 999px; font-weight: var(--cds-font-weight-medium); white-space: nowrap; vertical-align: 1px; }
 .ev-badge.is-elected { background: var(--color-fg); color: var(--color-bg); }
@@ -338,6 +343,29 @@ dash.calc('village_wins', {
     }
     return [...n].map(([k, c]) => { const [sc, party] = k.split('|'); return { id: k, '範圍': sc, '政黨': party, '村里數': c, '總村里數': tot.get(sc), '占比': Math.round(c / tot.get(sc) * 10000) / 100 }; })
       .sort((a, b) => b['村里數'] - a['村里數']);
+  }
+});
+
+dash.calc('council_seats_won', {
+  inputs: ['council', 'council_elected'],
+  title: '縣市議員各政黨當選席次',
+  description: '依 council_elected 的當選狀態（當選、以婦女保障名額當選），按政黨計算席次，分全國、各縣市與各選舉區。',
+  fn: (council, elected) => {
+    const won = new Set(elected.filter((e) => e['當選狀態'] === 'elected' || e['當選狀態'] === 'quota').map((e) => e.council_id));
+    const n = new Map(), tot = new Map();
+    for (const r of council) {
+      if (r['區'] !== '全選區') continue;
+      const scopes = ['全國', r['縣市代碼'], r['縣市代碼'] + '/' + r['選區序']];
+      const isWon = won.has(r.id);
+      for (const sc of scopes) {
+        if (!isWon) continue;
+        tot.set(sc, (tot.get(sc) || 0) + 1);
+        const k = sc + '|' + r['政黨'];
+        n.set(k, (n.get(k) || 0) + 1);
+      }
+    }
+    return [...n].map(([k, c]) => { const i = k.lastIndexOf('|'); const sc = k.slice(0, i); return { id: k, '範圍': sc, '政黨': k.slice(i + 1), '席次': c, '總席次': tot.get(sc), '占比': Math.round(c / tot.get(sc) * 10000) / 100 }; })
+      .sort((a, b) => b['席次'] - a['席次']);
   }
 });
 
@@ -704,7 +732,10 @@ dash.calc('mayor_wins', {
         if (i) parts.push('、');
         parts.push((r['政黨'] === '無' ? '無黨籍' : r['政黨']) + ' ', h('b', null, mk('council_party', '得票率', r.id, pct(r['得票率']))), '%');
       });
-      el.replaceChildren('全國縣市議員選舉合計得票率：', ...parts, '。');
+      const seats = (winsIdx('council_seats_won').get('全國') || []).slice(0, 4);
+      const sp = [];
+      seats.forEach((r, i) => { if (i) sp.push('、'); sp.push(partyLabel(r['政黨']) + ' ', h('b', null, mk('council_seats_won', '席次', r.id, String(r['席次']))), ' 席'); });
+      el.replaceChildren(...(seats.length ? [`全國 ${seats[0]['總席次']} 席縣市議員當選：`, ...sp, '；'] : []), '合計得票率：', ...parts, '。');
     }
   });
 
@@ -1055,7 +1086,7 @@ dash.calc('mayor_wins', {
     if (st !== 'ok') { el.replaceChildren(h('p', { class: 'ev-muted dash-skeleton' }, '—')); return false; }
     return true;
   }
-  const needFor = (p) => ({ mayor: ['mayor'], council: ['council_party', 'council', 'council_seats', 'council_elected'], township: ['township', 'township_wins'], village: ['village', 'village_wins'], referendum: ['referendum'] }[p.mode]);
+  const needFor = (p) => ({ mayor: ['mayor'], council: ['council_party', 'council', 'council_seats', 'council_elected', 'council_seats_won'], township: ['township', 'township_wins'], village: ['village', 'village_wins'], referendum: ['referendum'] }[p.mode]);
   const SEL = { mayor: (p) => mayorSel(p), council: (p) => councilSel(p), township: (p) => townshipSel(p), village: (p) => villageSel(p), referendum: (p) => refSel(p) };
   const OVERVIEW = { mayor: (p) => mayorOverview(p), council: (p) => councilOverview(p), township: (p) => townshipOverview(p), village: (p) => villageOverview(p), referendum: (p) => refOverview(p) };
 
@@ -1178,8 +1209,9 @@ dash.calc('mayor_wins', {
     const ci = councilIdx(dash.data('council').data);
     if (!p.county) {
       return [h('div', null,
-        selHead('全國縣市議員', '目前顯示：全國・各政黨得票'),
-        h('div', { style: 'margin-top:var(--cds-gap-md)' }, ...partyBars(pi.get('全國|全國') || [], 6)),
+        selHead('全國縣市議員', '目前顯示：全國・各政黨席次與得票')),
+        seatBlock('全國', '各政黨當選席次'),
+        h('div', null, h('h3', null, '各政黨得票'), ...partyBars(pi.get('全國|全國') || [], 6),
         h('p', { class: 'ev-muted', style: 'margin-top:var(--cds-gap-md)' }, '點地圖上的縣市，這裡會顯示該縣市的議員得票。'))];
     }
     const cmap = ci.get(p.county) || new Map();
@@ -1192,6 +1224,7 @@ dash.calc('mayor_wins', {
         selHead(sel.name, `目前顯示：${name}議員・選舉區`, { label: '回到全縣市', params: { dist: '' } }, di && di.color.get(sel.seq)),
         h('p', { class: 'ev-muted', style: 'margin:4px 0 6px' }, `涵蓋 ${sel.towns.join('、')}・${total.length} 位候選人，依得票排名。`),
         h('div', { class: 'ev-kpis', style: 'margin-bottom:6px' }, seatLine(p.county, sel.seq)),
+        h('div', { class: 'ev-kpis', style: 'margin-bottom:6px' }, seatInline(p.county + '/' + sel.seq)),
         kpis('council', total[0], false)),
         h('div', null, h('h3', null, '各政黨在本選區得票'), ...partyBars(distParties().get(p.county + '|' + sel.seq) || [], 4, 'district_party')),
         h('div', null, h('h3', null, '候選人得票排名'), distTable(sel, sel.towns.length <= 40))];
@@ -1222,8 +1255,10 @@ dash.calc('mayor_wins', {
     }
     const plist = pi.get(p.county + '|全縣市') || [];
     return [h('div', null,
-      selHead(`${name}議員`, '目前顯示：全縣市・各政黨得票', { label: '回到全國', params: { county: '', town: '', dist: '' } }),
-      h('p', { class: 'ev-muted', style: 'margin:4px 0 var(--cds-gap-md)' }, `共 ${cmap.size} 個選舉區。`),
+      selHead(`${name}議員`, '目前顯示：全縣市・各政黨席次與得票', { label: '回到全國', params: { county: '', town: '', dist: '' } }),
+      h('p', { class: 'ev-muted', style: 'margin:4px 0 0' }, `共 ${cmap.size} 個選舉區。`)),
+      seatBlock(p.county, '各政黨當選席次'),
+      h('div', null, h('h3', null, '各政黨得票'),
       ...partyBars(plist, 5),
       h('p', { class: 'ev-muted', style: 'margin-top:var(--cds-gap-md)' }, p.view === 'dist' ? '點地圖上的選舉區，這裡會換成該選區的候選人得票。' : '點地圖上的鄉鎮市區，這裡會換成該區的得票。'))];
   }
@@ -1302,12 +1337,14 @@ dash.calc('mayor_wins', {
     if (!p.county) {
       const codes = [...pi.keys()].filter((k) => k.endsWith('|全縣市')).map((k) => k.split('|')[0]).sort();
       return [
-        h('div', null, h('span', { class: 'ev-eyebrow' }, '整體數據・全國'), h('h2', { id: 'council-national' }, '全國縣市議員各政黨得票')),
-        ...partyBars(pi.get('全國|全國') || [], 6),
-        h('div', null, h('h3', { id: 'council-counties' }, '各縣市'), h('p', { class: 'ev-muted' }, '每列顯示得票最多的政黨，點一下展開該縣市各政黨得票。')),
+        h('div', null, h('span', { class: 'ev-eyebrow' }, '整體數據・全國'), h('h2', { id: 'council-national' }, '全國縣市議員各政黨席次與得票')),
+        seatBlock('全國', '各政黨當選席次'),
+        h('div', null, h('h3', null, '各政黨得票'), ...partyBars(pi.get('全國|全國') || [], 6)),
+        h('div', null, h('h3', { id: 'council-counties' }, '各縣市'), h('p', { class: 'ev-muted' }, '每列顯示各政黨當選席次，點一下展開該縣市的席次與得票。')),
         h('div', { class: 'ev-accs' }, codes.map((code) => {
           const l = pi.get(code + '|全縣市') || [];
-          return acc(`c|${code}`, accLabel(countyName(code), l[0] ? leadSummary('council_party', l[0]) : '—'), () => partyBars(l, 5));
+          return acc(`c|${code}`, accLabel(countyName(code), seatInline(code) || (l[0] ? leadSummary('council_party', l[0]) : '—')),
+            () => [seatBlock(code, '各政黨當選席次'), h('div', null, h('h3', null, '各政黨得票'), ...partyBars(l, 5))]);
         }))
       ];
     }
@@ -1317,6 +1354,7 @@ dash.calc('mayor_wins', {
     const di = distInfo(p.county);
     const head = [
       h('div', null, h('span', { class: 'ev-eyebrow' }, '整體數據・全縣市'), h('h2', { id: 'council-county' }, `${name}議員`), h('p', { class: 'ev-muted' }, `共 ${dists.length} 個選舉區。`)),
+      seatBlock(p.county, '各政黨當選席次'),
       h('div', null, h('h3', null, '各政黨得票（全縣市合計）'), ...partyBars(pi.get(p.county + '|全縣市') || [], 5))
     ];
     if (p.view === 'town') {
@@ -1337,8 +1375,8 @@ dash.calc('mayor_wins', {
         const total = d.byTown.get('全選區');
         const sw = di && di.color.get(d.seq);
         return acc(`c|${p.county}|d|${d.seq}`,
-          [h('i', { class: 'ev-distsw', style: sw ? 'background:' + sw : '' }), ...accLabel(d.name, [shortTowns(d), `・${total.length} 位候選人・最高 `, total[0] ? mk('council', '候選人', total[0].id, total[0]['候選人']) : '—'])],
-          () => [kpis('council', total[0], false), h('div', { style: 'margin-top:var(--cds-gap-md)' }, distTable(d, d.towns.length <= 40))]);
+          [h('i', { class: 'ev-distsw', style: sw ? 'background:' + sw : '' }), ...accLabel(d.name, [shortTowns(d), `・應選 ${(seatsOf(p.county, d.seq) || {})['應選名額'] ?? '—'} 席・${total.length} 位候選人`])],
+          () => [h('div', { class: 'ev-kpis' }, seatInline(p.county + '/' + d.seq)), kpis('council', total[0], false), h('div', { style: 'margin-top:var(--cds-gap-md)' }, distTable(d, d.towns.length <= 40))]);
       }))];
   }
 
@@ -1472,7 +1510,7 @@ dash.calc('mayor_wins', {
   function countBar(r, src, field, totalField, unit) {
     return h('div', { class: 'ev-cand' },
       h('div', { class: 'ev-cand-top' }, dot(r['政黨']), h('span', { class: 'ev-cand-name' }, partyLabel(r['政黨'])),
-        h('span', { class: 'ev-cand-party' }, mk(src, field, r.id, fmt(r[field])), ` / ${fmt(r[totalField])} 個${unit}`),
+        h('span', { class: 'ev-cand-party' }, mk(src, field, r.id, fmt(r[field])), ` / ${fmt(r[totalField])} ${unit === '席' ? '' : '個'}${unit}`),
         h('span', { class: 'ev-cand-share' }, mk(src, '占比', r.id, pct(r['占比'])), '%')),
       h('div', { class: 'ev-track' }, h('i', { style: `width:${Math.max(0, Math.min(100, r['占比']))}%;background:${colorOf(r['政黨'])}` })));
   }
@@ -1483,6 +1521,24 @@ dash.calc('mayor_wins', {
     return out;
   }
   const noElection = (what) => h('p', { class: 'ev-muted' }, what);
+  // council seats won: stacked strip + per-party bars
+  const seatsFor = (scope) => winsIdx('council_seats_won').get(scope) || [];
+  function seatStrip(rows) {
+    if (!rows.length) return null;
+    const total = rows[0]['總席次'];
+    return h('div', { class: 'ev-seatstrip', role: 'img', 'aria-label': rows.map((r) => `${partyLabel(r['政黨'])} ${r['席次']} 席`).join('、') },
+      ...rows.map((r) => h('i', { style: `flex:${r['席次']};background:${colorOf(r['政黨'])}`, title: `${partyLabel(r['政黨'])} ${r['席次']} 席` })),
+      h('span', { class: 'ev-seatstrip-total' }, `共 ${total} 席`));
+  }
+  function seatBlock(scope, title) {
+    const rows = seatsFor(scope);
+    if (!rows.length) return null;
+    return h('div', null, h('h3', null, title), seatStrip(rows), h('div', { style: 'margin-top:var(--cds-gap-sm)' }, ...countBars(rows, 'council_seats_won', '席次', '總席次', '席', 6)));
+  }
+  const seatInline = (scope) => {
+    const rows = seatsFor(scope);
+    return rows.length ? h('span', { class: 'ev-seatinline' }, '當選 ', ...rows.flatMap((r, i) => [i ? '、' : '', dot(r['政黨']), `${partyLabel(r['政黨'])} `, h('b', null, mk('council_seats_won', '席次', r.id, String(r['席次'])))])) : null;
+  };
   const hint = (t) => h('p', { class: 'ev-muted', style: 'margin-top:var(--cds-gap-md)' }, t);
 
   function townshipSel(p) {
