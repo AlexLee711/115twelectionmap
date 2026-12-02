@@ -198,6 +198,8 @@ button:focus-visible, select:focus-visible, summary:focus-visible, tr:focus-visi
 .ev-seatstrip-total { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); font-size: 11px; color: #fff; text-shadow: 0 0 3px rgba(0,0,0,.6); }
 .ev-seatinline { font-variant-numeric: tabular-nums; }
 .ev-seatinline .ev-dot { margin-right: 3px; vertical-align: -1px; }
+.ev-won { color: var(--color-fg); }
+.ev-won.is-zero { color: var(--color-fg-muted); }
 .ev-sex { font-size: 11px; color: var(--color-fg-muted); }
 .ev-badge { display: inline-block; font-size: 11px; line-height: 1; padding: 3px 6px; border-radius: 999px; font-weight: var(--cds-font-weight-medium); white-space: nowrap; vertical-align: 1px; }
 .ev-badge.is-elected { background: var(--color-fg); color: var(--color-bg); }
@@ -1133,6 +1135,20 @@ dash.calc('mayor_wins', {
     back ? h('button', { type: 'button', class: 'ev-close', onclick: () => goTo(back.params) }, back.label) : null);
 
   // ----- mayor -----
+  function partyDonut(items, unit) {
+    const total = d3.sum(items, (d) => d.n);
+    const svg = d3.create('svg').attr('viewBox', '0 0 160 160').attr('role', 'img')
+      .attr('aria-label', items.map((d) => `${partyLabel(d.party)} ${d.n} 個縣市`).join('、'));
+    const g = svg.append('g').attr('transform', 'translate(80,80)');
+    const arc = d3.arc().innerRadius(48).outerRadius(76).padAngle(0.015);
+    g.selectAll('path').data(d3.pie().sort(null).value((d) => d.n)(items)).join('path').attr('d', arc)
+      .attr('fill', (d) => colorOf(d.data.party)).append('title').text((d) => `${partyLabel(d.data.party)} ${d.data.n} / ${total}`);
+    g.append('text').attr('text-anchor', 'middle').attr('dy', '-0.1em').style('font-size', '26px').style('fill', 'var(--color-fg)').text(total);
+    g.append('text').attr('text-anchor', 'middle').attr('dy', '1.4em').style('font-size', '12px').style('fill', 'var(--cds-text-secondary)').text(unit);
+    return h('div', { class: 'ev-donut' }, svg.node(),
+      h('div', { class: 'ev-donut-legend' }, items.map((d) => h('div', null, dot(d.party), ' ', partyLabel(d.party), ' ',
+        h('span', { class: 'ev-big' }, pct(d.n / total * 100), '%'), h('div', { class: 'ev-cand-sub' }, `${d.n} / ${total} 個縣市`)))));
+  }
   function mayorSel(p) {
     const mi = mayorIdx(dash.data('mayor').data);
     if (!p.county) {
@@ -1144,6 +1160,8 @@ dash.calc('mayor_wins', {
           h('div', { class: 'ev-cand-top' }, dot(r['政黨']), h('span', { class: 'ev-cand-name' }, partyLabel(r['政黨'])), h('span', { class: 'ev-cand-party' }, '得票最高的縣市數'),
             h('span', { class: 'ev-cand-share' }, h('span', { 'data-source': 'mayor_wins', 'data-field': '縣市數', 'data-where': '政黨=' + enc(r['政黨']) }, String(r['縣市數'])), ' / 22')),
           h('div', { class: 'ev-track' }, h('i', { style: `width:${r['縣市數'] / 22 * 100}%;background:${colorOf(r['政黨'])}` }))))),
+        h('h3', { style: 'margin-top:var(--cds-gap-lg)' }, '各政黨占全部縣市長的比例'),
+        partyDonut(rows.map((r) => ({ party: r['政黨'], n: r['縣市數'] })), '縣市長'),
         h('p', { class: 'ev-muted', style: 'margin-top:var(--cds-gap-md)' }, '點地圖上的縣市，這裡會顯示該縣市的候選人得票。'))];
     }
     const c = mi.get(p.county);
@@ -1169,10 +1187,19 @@ dash.calc('mayor_wins', {
   }
 
   // ----- council -----
+  // seats won by this party in the bar's own scope (全國 / 縣市 / 選舉區); towns have no seats
+  function wonLabel(r) {
+    const scope = r['選區序'] != null ? r['縣市代碼'] + '/' + r['選區序'] : r['區'] === '全國' ? '全國' : r['區'] === '全縣市' ? r['縣市代碼'] : null;
+    if (!scope || !r['候選人數']) return null;
+    const w = (winsIdx('council_seats_won').get(scope) || []).find((x) => x['政黨'] === r['政黨']);
+    const n = w ? w['席次'] : 0;
+    return h('span', { class: 'ev-won' + (n ? '' : ' is-zero'), title: '當選人數／該黨候選人數' },
+      '・當選 ', w ? mk('council_seats_won', '席次', w.id, String(n)) : '0', ' 人（', pct(n / r['候選人數'] * 100), '%）');
+  }
   function partyBars(list, limit, src = 'council_party') {
     const bar = (r) => candBar(r, src, {
       label: partyLabel(r['政黨']),
-      sublabel: r['候選人數'] != null ? `${r['候選人數']} 位候選人` : '',
+      sublabel: r['候選人數'] != null ? [`${r['候選人數']} 位候選人`, wonLabel(r)] : '',
     });
     const head = list.slice(0, limit), rest = list.slice(limit);
     const out = [h('div', { class: 'ev-cands' }, head.map(bar))];
